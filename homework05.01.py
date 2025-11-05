@@ -1,5 +1,6 @@
 from collections import UserDict
 from datetime import datetime, timedelta
+from typing import Callable
 
 # -----------------------------------------------------------------
 """СУТНОСТІ"""
@@ -7,7 +8,8 @@ from datetime import datetime, timedelta
 
 class Field:
     def __init__(self, value):
-        self._value = value
+        # Використовуємо self._value для зберігання внутрішнього значення
+        self._value = value 
 
     def __str__(self):
         return str(self._value)
@@ -25,41 +27,42 @@ class Name(Field):
 
 class Phone(Field):
     def __init__(self, value):
+        # Валідація виконується при створенні об'єкта
         super().__init__(self._validate_phone(value))
 
     @staticmethod
     def _validate_phone(phone: str) -> str:
+        # Видаляємо всі символи, крім цифр, для більш гнучкої валідації
         cleaned_phone = ''.join(filter(str.isdigit, phone))
+        
         if len(cleaned_phone) != 10 or not cleaned_phone.isdigit():
             raise ValueError("Номер телефону має містити рівно 10 цифр.")
         return cleaned_phone
     
     @Field.value.setter
     def value(self, new_value):
+        # Перевизначаємо сеттер, щоб завжди викликати валідацію
         self._value = self._validate_phone(new_value)
 
 class Birthday(Field):
     def __init__(self, value):
-        # Викликаємо перевірку та перетворення в datetime в конструкторі
         date_obj = self._validate_birthday(value)
         super().__init__(date_obj)
 
     @staticmethod
     def _validate_birthday(date_str: str) -> datetime.date:
         try:
-            # Спроба парсингу в форматі DD.MM.YYYY
             date_obj = datetime.strptime(date_str, "%d.%m.%Y").date()
             return date_obj
         except ValueError:
-            raise ValueError("Не дійсний формат дати. Повино бути 'DD.MM.YYYY' день.місяць.рік.")
+            raise ValueError("Не дійсний формат дати. Повинен бути 'DD.MM.YYYY'.")
 
-    # Перевизначаємо метод __str__ для виводу дати у потрібному форматі
     def __str__(self):
+        # Повертаємо дату у форматі DD.MM.YYYY
         return self._value.strftime("%d.%m.%Y")
     
     @Field.value.setter
     def value(self, new_date_str):
-        # Дозволяє оновити дату, застосовуючи валідацію
         self._value = self._validate_birthday(new_date_str)
 
 
@@ -67,18 +70,15 @@ class Record:
     def __init__(self, name: str):
         self.name = Name(name)
         self.phones: list[Phone] = []
-        self.birthday: Birthday | None = None # Додане поле Birthday
+        self.birthday: Birthday | None = None
 
     def add_phone(self, phone: str):
-        # Обробка валідації відбувається всередині конструктора Phone
-        phone_obj = Phone(phone)
+        if phone in [p.value for p in self.phones]:
+            print(f"Попередження: Телефон {phone} вже існує для {self.name}.")
+            return
+        phone_obj = Phone(phone) # Валідація тут
         self.phones.append(phone_obj)
 
-    def add_birthday(self, birthday: str):
-        # Обробка валідації відбувається всередині конструктора Birthday
-        self.birthday = Birthday(birthday)
-
-    # ... (Інші методи Record: remove_phone, edit_phone, find_phone залишаються без змін) ...
     def remove_phone(self, phone: str):
         initial_count = len(self.phones)
         self.phones = [p for p in self.phones if p.value != phone]
@@ -88,7 +88,8 @@ class Record:
     def edit_phone(self, old_phone: str, new_phone: str):
         for phone_obj in self.phones:
             if phone_obj.value == old_phone:
-                phone_obj.value = new_phone # Використовує сеттер Phone з валідацією
+                # Встановлюємо нове значення через сеттер Phone з валідацією
+                phone_obj.value = new_phone 
                 return
         raise ValueError(f"Старий номер телефону {old_phone} не знайдено для контакту {self.name}.")
 
@@ -98,9 +99,13 @@ class Record:
                 return phone_obj
         return None
 
+    def add_birthday(self, birthday: str):
+        # Валідація відбувається всередині конструктора Birthday
+        self.birthday = Birthday(birthday)
+
     def __str__(self):
         phone_strings = '; '.join(str(p) for p in self.phones)
-        birthday_str = f", день нардження: {self.birthday}" if self.birthday else ""
+        birthday_str = f", день народження: {self.birthday}" if self.birthday else ""
         return f"Імя контакту: {self.name.value}, телефон: {phone_strings}{birthday_str}"
 
 class AddressBook(UserDict):
@@ -108,50 +113,43 @@ class AddressBook(UserDict):
         self.data[record.name.value] = record
         
     def find(self, name: str) -> Record | None:
-        return self.data.get(name)
+        return self.data.get(name.capitalize()) # Забезпечуємо пошук за капіталізованим іменем
     
     def delete(self, name: str):
-        if name in self.data:
-            del self.data[name]
+        capitalized_name = name.capitalize()
+        if capitalized_name in self.data:
+            del self.data[capitalized_name]
         else:
-            raise KeyError(f"Контакт {name} не знайдено в адресній книзі.")
+            raise KeyError(f"Контакт {capitalized_name} не знайдено в адресній книзі.")
 
     def get_upcoming_birthdays(self) -> str:
-        # Визначаємо часовий проміжок (наступні 7 днів)
         today = datetime.now().date()
+        # Визначаємо проміжок: від завтра (today + 1 day) до 7 днів включно
         next_week_start = today + timedelta(days=1)
         next_week_end = today + timedelta(days=7)
 
         upcoming_birthdays = {}
         
-        # Перевіряємо контакти
         for record in self.data.values():
             if record.birthday is None:
                 continue
 
-            # Припускаємо, що "record.birthday.value" є об'єктом "datetime.date"
             birthday_date = record.birthday.value
-            
-            # Дата народження цього року
             birthday_this_year = birthday_date.replace(year=today.year)
 
-            # Перевірка, чи день народження вже відбувся цього року
+            # Переносимо на наступний рік, якщо ДН вже відбувся
             if birthday_this_year < today:
-                # Переносимо на наступний рік
                 birthday_this_year = birthday_date.replace(year=today.year + 1)
 
-            # Перевірка, чи потрапляє ДН у наш проміжок (наступні 7 днів)
+            # Перевірка, чи потрапляє ДН у проміжок [завтра, через 7 днів]
             if next_week_start <= birthday_this_year <= next_week_end:
-                # Обробка вихідних (субота/неділя)
+                congratulation_date = birthday_this_year
                 day_of_week = birthday_this_year.weekday()
                 
-                # Якщо ДН припадає на суботу (5) або неділю (6)
+                # Обробка вихідних (субота/неділя) - переносимо на понеділок
                 if day_of_week >= 5: # 5: субота, 6: неділя
-                    # Переносимо привітання на наступний понеділок (0)
                     days_to_monday = 7 - day_of_week
                     congratulation_date = birthday_this_year + timedelta(days=days_to_monday)
-                else:
-                    congratulation_date = birthday_this_year
 
                 # Зберігаємо результат
                 date_str = congratulation_date.strftime("%d.%m.%Y")
@@ -160,49 +158,58 @@ class AddressBook(UserDict):
                 
                 upcoming_birthdays[date_str].append(record.name.value)
         
-        # Форматуємо результат
+        # 5. Форматуємо результат
         if not upcoming_birthdays:
             return "Жодного дня народження наступного тижня."
 
         result = "Майбутні дні народження:\n"
-        # Сортуємо за датою
         sorted_dates = sorted(upcoming_birthdays.keys(), key=lambda x: datetime.strptime(x, "%d.%m.%Y"))
         
         for date_str in sorted_dates:
             names = ", ".join(upcoming_birthdays[date_str])
-            result += f"🗓️ {date_str} ({datetime.strptime(date_str, '%d.%m.%Y').strftime('%A')}): {names}\n"
+            day_name = datetime.strptime(date_str, '%d.%m.%Y').strftime('%A')
+            result += f"🗓️ {date_str} ({day_name}): {names}\n"
             
         return result.strip()
 
 
 # -----------------------------------------------------------------
-"""ІНТЕГРАЦІЯ У БОТ (на основі наданого 'homework03.04.py')"""
+"""ДЕКОРАТОР ТА ПАРСЕР"""
 # -----------------------------------------------------------------
 
-# Ініціалізація "AddressBook"
-book = AddressBook()
-
-def input_error(func):
+def input_error(func: Callable) -> Callable:
     def inner(*args, **kwargs) -> str:
         try:
             return func(*args, **kwargs)
-        except ValueError as e:
-            # Обробка для add/change/add-birthday, коли не вистачає аргументів або невірний формат
-            if "не хватає значень" in str(e):
-                return "Вкажіть ім'я і телефон та дату народження, будь ласка."
-            return str(e)
-        except KeyError:
-            # Обробка для phone/change, коли ім'я не знайдено
-            return "Контакт не знайдено."
-        except IndexError:
-            # Обробка, коли не передано жодного аргументу
-            return "Введіть імя користувача."
+        except (ValueError, IndexError, TypeError) as e:
+            # Обробка для команд, де не вистачає аргументів або невірний формат
+            
+            # Якщо виникла помилка валідації телефону/дати народження
+            if "Номер телефону має містити" in str(e) or "Не дійсний формат дати" in str(e) or "Старий номер телефону" in str(e):
+                return str(e)
+            
+            # Специфічні повідомлення для команд з 2/3 аргументами
+            command = func.__name__.replace('_', '-')
+            
+            if command == 'add-contact' or command == 'add-birthday':
+                 return "Вкажіть ім'я і телефон/дату народження, будь ласка. (add [ім'я] [телефон] | add-birthday [ім'я] [DD.MM.YYYY])"
+            elif command == 'change-contact':
+                 return "Вкажіть ім'я, старий телефон і новий телефон, будь ласка. (change [ім'я] [старий телефон] [новий телефон])"
+            elif command == 'show-phone' or command == 'show-birthday':
+                return "Введіть ім'я користувача. (phone [ім'я] | show-birthday [ім'я])"
+            
+            return f"Помилка вводу: {e}"
+        except KeyError as e:
+            # Обробка, коли ім'я не знайдено
+            return f"Контакт не знайдено: {e.args[0]}."
         except Exception as e:
-            return f"Сталася неочікуваня помилка: {e}"
+            # Загальна обробка непередбачених помилок
+            return f"Сталася неочікувана помилка: {e}"
     return inner
 
 def parse_input(user_input: str) -> tuple[str, list[str]]:
     try:
+        # Розбиваємо ввід на команду та аргументи
         cmd, *args = user_input.split()
         cmd = cmd.strip().lower()
         return cmd, args
@@ -210,43 +217,51 @@ def parse_input(user_input: str) -> tuple[str, list[str]]:
         return "", []
 
 # -----------------------------------------------------------------
-"""ФУНКЦІЇ-ОБРОБНИКИ КОМАНД (Handlers) - АДАПТОВАНІ"""
+"""ФУНКЦІЇ-ОБРОБНИКИ КОМАНД (Handlers)"""
 # -----------------------------------------------------------------
 
 @input_error
-def add_contact(args: list[str]) -> str:
+def add_contact(args: list[str], book: AddressBook) -> str:
     if len(args) < 2:
-        raise ValueError("не хватає значень") # Для коректної обробки декоратором
+        # Викликаємо помилку, яку обробить декоратор
+        raise IndexError 
         
-    name, phone = args[0].capitalize(), args[1]
+    name, phone, *_ = args
+    name = name.capitalize()
     
-    try:
-        # Створюємо новий запис та додаємо телефон
+    record = book.find(name)
+    message = "Контакт оновлено. Додано новий телефон."
+    
+    if record is None:
+        # Якщо запис не знайдено, створюємо новий
         record = Record(name)
-        record.add_phone(phone)
         book.add_record(record)
-        return "Контакт додано."
-    except ValueError as e:
-        # Обробка помилки валідації телефону
-        return f"Помилка додавання контакту: {e}"
+        message = "Контакт додано."
+        
+    # Додаємо телефон. Валідація відбувається всередині Record.add_phone.
+    record.add_phone(phone)
+    return message
 
 
 @input_error
-def change_contact(args: list[str]) -> str:
-    if len(args) < 2:
-        raise ValueError("не хватає значень") 
+def change_contact(args: list[str], book: AddressBook) -> str:
+    # Очікуємо: [ім'я], [старий телефон], [новий телефон]
+    if len(args) < 3:
+        raise IndexError 
 
-    name, new_phone = args[0].capitalize(), args[1]
+    name, old_phone, new_phone, *_ = args
+    name = name.capitalize()
     
     record = book.find(name)
     if not record:
-        raise KeyError # Обробка: "Контакт не знайдено."
+        raise KeyError(name) # Обробка: "Контакт не знайдено."
     
-    record.add_phone(new_phone)
-    return "Контакт оновлено. Додано новий контакт."
+    # Використовуємо метод Record.edit_phone, який має внутрішню валідацію
+    record.edit_phone(old_phone, new_phone)
+    return f"Номер телефону {old_phone} для {name} успішно змінено на {new_phone}."
 
 @input_error
-def show_phone(args: list[str]) -> str:
+def show_phone(args: list[str], book: AddressBook) -> str:
     if not args:
         raise IndexError
         
@@ -254,12 +269,12 @@ def show_phone(args: list[str]) -> str:
     
     record = book.find(name)
     if not record:
-        raise KeyError
+        raise KeyError(name)
     
-    # Повертаємо рядок, що містить ім'я та всі телефони
-    return str(record)
+    return str(record) # Record.__str__ повертає ім'я, телефони та ДН
 
-def show_all() -> str:
+
+def show_all(book: AddressBook) -> str:
     if not book.data:
         return "Контакти відсутні."
     
@@ -267,32 +282,51 @@ def show_all() -> str:
     # Для красивого виводу
     max_name_len = max((len(name) for name in book.data.keys()), default=0) 
     
-    # Сортуємо за іменем для послідовного виводу
+    # Сортуємо за іменем
     sorted_records = sorted(book.data.values(), key=lambda r: r.name.value)
     
     for record in sorted_records:
         phone_strings = '; '.join(str(p) for p in record.phones)
-        birthday_str = f" | DR: {record.birthday}" if record.birthday else ""
+        birthday_str = f" | ДН: {record.birthday}" if record.birthday else ""
         result += f"{record.name.value:<{max_name_len}} : {phone_strings}{birthday_str}\n"
         
     return result.strip()
 
 @input_error
-def add_birthday(args: list[str]) -> str:
+def add_birthday(args: list[str], book: AddressBook) -> str:
     if len(args) < 2:
-        raise ValueError("не хватає значеннь") 
+        raise IndexError 
     
-    name, date_str = args[0].capitalize(), args[1]
+    name, date_str, *_ = args
+    name = name.capitalize()
     
     record = book.find(name)
     if not record:
-        raise KeyError 
+        raise KeyError(name) 
     
     # Використовуємо метод Record.add_birthday, який має валідацію
     record.add_birthday(date_str)
     return f"День народження {name} додано/оновлено."
 
-def show_birthdays() -> str:
+@input_error
+def show_birthday(args: list[str], book: AddressBook) -> str:
+    if not args:
+        raise IndexError
+        
+    name = args[0].capitalize()
+    
+    record = book.find(name)
+    if not record:
+        raise KeyError(name)
+        
+    if record.birthday:
+        return f"День народження {name}: {record.birthday}"
+    else:
+        return f"Для контакту {name} день народження не вказано."
+
+@input_error
+def show_birthdays(args: list[str], book: AddressBook) -> str:
+    # Аргументи args ігноруються
     return book.get_upcoming_birthdays()
 
 # -----------------------------------------------------------------
@@ -300,6 +334,22 @@ def show_birthdays() -> str:
 # -----------------------------------------------------------------
 
 def main():
+    # Ініціалізуємо адресну книгу
+    book = AddressBook()
+    
+    # Реєстрація команд та відповідних функцій-обробників
+    # Функції приймають args та book
+    handlers = {
+        "hello": lambda args, book: "How can I help you?",
+        "add": add_contact,
+        "change": change_contact,
+        "phone": show_phone,
+        "all": show_all,
+        "add-birthday": add_birthday,
+        "show-birthday": show_birthday,
+        "birthdays": show_birthdays
+    }
+    
     print("Ласкаво просимо до бота помічника! (версія AddressBook Bot)")
     
     while True:
@@ -310,54 +360,38 @@ def main():
             print("Good bye!")
             break
 
-        elif command == "hello":
-            print("How can I help you?")
-
-        elif command == "add":
-            print(add_contact(args))
-
-        elif command == "change":
-            print(change_contact(args))
-
-        elif command == "phone":
-            print(show_phone(args))
-        
-        elif command == "add-birthday":
-            print(add_birthday(args))
-            
-        elif command == "birthdays":
-            print(show_birthdays())
-
-        elif command == "all":
-            print(show_all())
-
+        if command in handlers:
+            # Передаємо аргументи та об'єкт AddressBook
+            print(handlers[command](args, book))
         else:
-            print("Invalid command.")
+            print("Недійсна команда.")
 
 if __name__ == "__main__":
-    # Демонстрація роботи з датами
-    # Створення тестових даних для демонстрації "birthdays"
-    book.add_record(Record("Джон"))
-    book.find("Джон").add_phone("1112223333")
-    book.find("Джон").add_birthday("10.11.1990") # ДН у листопаді 
-
-    # Контакт, у якого ДН наступної суботи/неділі (для тесту перенесення на понеділок)
-    # Припустимо сьогодні 05.11.2025 (Середа)
-    # ДН має бути 08.11 (Субота) або 09.11 (Неділя)
+    # --- Демонстрація та Тестування ---
+    
+    # Додавання
+    temp_book = AddressBook()
+    temp_book.add_record(Record("Джон"))
+    temp_book.find("Джон").add_phone("1112223333")
+    temp_book.add_record(Record("Джейн"))
+    temp_book.find("Джог").add_phone("9876543210")
+    
+    # Додавання ДН (Сьогодні 05.11.2025)
+    # ДН 10.11 (Понеділок наступного тижня)
+    monday_next_week = (datetime.now().date() + timedelta(days=(7 - datetime.now().weekday()) % 7)).strftime("%d.%m.%Y")
+    # ДН на наступну суботу (для тесту перенесення на Понеділок)
     saturday_next_week = (datetime.now().date() + timedelta(days=(5 - datetime.now().weekday() + 7) % 7)).strftime("%d.%m.%Y")
     
-    book.add_record(Record("Вихідні"))
-    book.find("Вихідні").add_phone("9999999999")
     try:
-        # Додаємо ДН на наступну суботу
-        book.find("Вихдні").add_birthday(saturday_next_week)
-    except ValueError:
-        # Якщо дата валідна, але не потрапляє у тиждень через поточний день, ігноруємо
-        pass 
+        temp_book.find("Джон").add_birthday(monday_next_week)
+        temp_book.add_record(Record("Вихідні"))
+        temp_book.find("Вихідні").add_phone("5554443333")
+        temp_book.find("Вихідні").add_birthday(saturday_next_week)
+    except ValueError as e:
+        print(f"Помилка ініціалізації дати для демонстрації: {e}")
         
+    print("--- Демонстраційні контакти завантажено ---")
     main()
-    
-    
     
     
     
